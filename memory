@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Memory Allocation & Fragmentation Analyzer</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --surface: #0f1628;
+    --surface2: #161e35;
+    --surface3: #1d2740;
+    --border: #2a3555;
+    --accent: #00d4ff;
+    --accent2: #7c3aed;
+    --accent3: #10b981;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --text: #e2e8f0;
+    --text-muted: #64748b;
+    --text-dim: #94a3b8;
+    --ff: #00d4ff;
+    --bf: #a78bfa;
+    --wf: #34d399;
+    --alloc: #1e3a5f;
+    --free-color: #1a2f1a;
+    --frag-int: #3b1f1f;
+    --frag-ext: #2d1a0e;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Space Grotesk', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Grid background */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(0,212,255,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,212,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .container { max-width: 1400px; margin: 0 auto; padding: 0 24px; position: relative; z-index: 1; }
+
+  /* HEADER */
+  header {
+    padding: 28px 0 20px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 32px;
+  }
+  .header-inner { display: flex; align-items: center; justify-content: space-between; }
+  .logo-area { display: flex; align-items: center; gap: 16px; }
+  .logo-icon {
+    width: 48px; height: 48px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px;
+  }
+  .logo-text h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.5px; }
+  .logo-text p { font-size: 12px; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; margin-top: 2px; }
+  .badge {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    color: var(--accent);
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  /* INPUT PANEL */
+  .input-section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px;
+    margin-bottom: 28px;
+  }
+  .section-title {
+    font-size: 13px;
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    margin-bottom: 20px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .section-title::before {
+    content: '';
+    width: 3px; height: 14px;
+    background: var(--accent);
+    border-radius: 2px;
+    display: inline-block;
+  }
+
+  .input-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 768px) { .input-grid { grid-template-columns: 1fr; } }
+
+  .input-group { display: flex; flex-direction: column; gap: 8px; }
+  .input-label {
+    font-size: 13px;
+    color: var(--text-dim);
+    font-family: 'JetBrains Mono', monospace;
+  }
+  .input-field {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 16px;
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    width: 100%;
+  }
+  .input-field:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(0,212,255,0.1);
+  }
+  .input-hint { font-size: 11px; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; }
+
+  .btn-row { display: flex; gap: 12px; margin-top: 24px; flex-wrap: wrap; }
+  .btn {
+    padding: 12px 28px;
+    border-radius: 10px;
+    border: none;
+    cursor: pointer;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    transition: all 0.2s;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--accent), #0099cc);
+    color: #000;
+  }
+  .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,212,255,0.3); }
+  .btn-secondary {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+  }
+  .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* RESULTS */
+  .results-section { display: none; }
+  .results-section.visible { display: block; animation: fadeUp 0.5s ease; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* STATS ROW */
+  .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 28px; }
+  @media (max-width: 768px) { .stats-row { grid-template-columns: 1fr; } }
+
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    position: relative;
+    overflow: hidden;
+  }
+  .stat-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+  }
+  .stat-card.ff::before { background: var(--ff); }
+  .stat-card.bf::before { background: var(--bf); }
+  .stat-card.wf::before { background: var(--wf); }
+
+  .stat-algo { font-size: 11px; font-family: 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 12px; }
+  .stat-card.ff .stat-algo { color: var(--ff); }
+  .stat-card.bf .stat-algo { color: var(--bf); }
+  .stat-card.wf .stat-algo { color: var(--wf); }
+
+  .stat-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .stat-item { }
+  .stat-val { font-size: 22px; font-weight: 700; font-family: 'JetBrains Mono', monospace; line-height: 1; }
+  .stat-key { font-size: 10px; color: var(--text-muted); margin-top: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+
+  /* MEMORY VISUALIZER */
+  .algo-panels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 28px; }
+  @media (max-width: 1024px) { .algo-panels { grid-template-columns: 1fr; } }
+
+  .algo-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    overflow: hidden;
+  }
+  .algo-panel-title {
+    font-size: 13px;
+    font-family: 'JetBrains Mono', monospace;
+    font-weight: 700;
+    margin-bottom: 16px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .algo-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .ff .algo-dot, .ff-dot { background: var(--ff); box-shadow: 0 0 6px var(--ff); }
+  .bf .algo-dot, .bf-dot { background: var(--bf); box-shadow: 0 0 6px var(--bf); }
+  .wf .algo-dot, .wf-dot { background: var(--wf); box-shadow: 0 0 6px var(--wf); }
+
+  /* Memory bar */
+  .mem-bar-container { margin-bottom: 16px; }
+  .mem-bar {
+    height: 32px;
+    border-radius: 6px;
+    overflow: hidden;
+    display: flex;
+    border: 1px solid var(--border);
+    background: var(--surface3);
+  }
+  .mem-seg {
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9px;
+    font-family: 'JetBrains Mono', monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: all 0.3s;
+    cursor: default;
+    position: relative;
+  }
+  .mem-seg.allocated { background: rgba(0,212,255,0.15); border-right: 1px solid rgba(0,212,255,0.3); color: var(--accent); }
+  .mem-seg.allocated.bf { background: rgba(167,139,250,0.15); border-right: 1px solid rgba(167,139,250,0.3); color: var(--bf); }
+  .mem-seg.allocated.wf { background: rgba(52,211,153,0.15); border-right: 1px solid rgba(52,211,153,0.3); color: var(--wf); }
+  .mem-seg.free { background: var(--free-color); border-right: 1px solid rgba(255,255,255,0.05); color: var(--text-muted); }
+  .mem-seg.frag-int { background: rgba(239,68,68,0.12); border-right: 1px solid rgba(239,68,68,0.25); color: var(--danger); }
+
+  /* TABLE */
+  .table-wrap {
+    overflow-x: auto;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    margin-bottom: 8px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: 'JetBrains Mono', monospace; }
+  th {
+    background: var(--surface2);
+    padding: 10px 12px;
+    text-align: left;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  td {
+    padding: 9px 12px;
+    border-bottom: 1px solid rgba(42,53,85,0.5);
+    white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: var(--surface2); }
+
+  .tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .tag-alloc { background: rgba(0,212,255,0.15); color: var(--accent); border: 1px solid rgba(0,212,255,0.3); }
+  .tag-alloc-bf { background: rgba(167,139,250,0.15); color: var(--bf); border: 1px solid rgba(167,139,250,0.3); }
+  .tag-alloc-wf { background: rgba(52,211,153,0.15); color: var(--wf); border: 1px solid rgba(52,211,153,0.3); }
+  .tag-free { background: rgba(100,116,139,0.2); color: var(--text-muted); border: 1px solid rgba(100,116,139,0.3); }
+  .tag-fail { background: rgba(239,68,68,0.15); color: var(--danger); border: 1px solid rgba(239,68,68,0.3); }
+
+  .frag-badge {
+    display: inline-block; padding: 1px 6px; border-radius: 3px;
+    font-size: 10px;
+  }
+  .frag-int-badge { background: rgba(239,68,68,0.15); color: #f87171; }
+  .frag-ext-badge { background: rgba(245,158,11,0.15); color: var(--warn); }
+
+  /* CHARTS */
+  .chart-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 28px; }
+  @media (max-width: 900px) { .chart-row { grid-template-columns: 1fr; } }
+
+  .chart-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+  }
+  .chart-title {
+    font-size: 12px;
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    margin-bottom: 20px;
+  }
+  canvas { max-height: 250px; }
+
+  /* LOG */
+  .log-section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+    margin-bottom: 28px;
+  }
+  .log-body {
+    background: #060a12;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    max-height: 280px;
+    overflow-y: auto;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    line-height: 1.8;
+  }
+  .log-line { display: flex; gap: 12px; }
+  .log-time { color: var(--text-muted); flex-shrink: 0; }
+  .log-algo-ff { color: var(--ff); flex-shrink: 0; width: 24px; }
+  .log-algo-bf { color: var(--bf); flex-shrink: 0; width: 24px; }
+  .log-algo-wf { color: var(--wf); flex-shrink: 0; width: 24px; }
+  .log-msg { color: var(--text-dim); }
+  .log-msg .hl { color: var(--text); font-weight: 600; }
+  .log-ok { color: var(--accent3); }
+  .log-fail { color: var(--danger); }
+
+  /* LEGEND */
+  .legend { display: flex; gap: 20px; flex-wrap: wrap; margin-top: 12px; }
+  .legend-item { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+  .legend-box { width: 12px; height: 12px; border-radius: 2px; }
+
+  /* COMPARISON TABLE */
+  .comparison-section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+    margin-bottom: 28px;
+  }
+
+  .winner { display: inline-flex; align-items: center; gap: 4px; }
+  .trophy { font-size: 12px; }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: var(--surface2); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="header-inner">
+      <div class="logo-area">
+        <div class="logo-icon">🧠</div>
+        <div class="logo-text">
+          <h1>Memory Allocation & Fragmentation Analyzer</h1>
+          <p>PBL 2 · Operating Systems · Woxsen University</p>
+        </div>
+      </div>
+      <div class="badge">OS_SIM v2.0</div>
+    </div>
+  </header>
+
+  <!-- INPUT -->
+  <div class="input-section">
+    <div class="section-title">Configuration</div>
+    <div class="input-grid">
+      <div class="input-group">
+        <label class="input-label">Memory Blocks (KB) — comma separated</label>
+        <input class="input-field" id="blocks" value="100, 500, 200, 300, 600" placeholder="e.g. 100, 500, 200, 300, 600"/>
+        <span class="input-hint">Each value = one free memory block in physical RAM</span>
+      </div>
+      <div class="input-group">
+        <label class="input-label">Process Requests (KB) — comma separated</label>
+        <input class="input-field" id="processes" value="212, 417, 112, 426" placeholder="e.g. 212, 417, 112, 426"/>
+        <span class="input-hint">Each value = memory size required by a process</span>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-primary" onclick="runSimulation()">▶ Run Simulation</button>
+      <button class="btn btn-secondary" onclick="loadPreset(1)">Preset 1</button>
+      <button class="btn btn-secondary" onclick="loadPreset(2)">Preset 2</button>
+      <button class="btn btn-secondary" onclick="loadPreset(3)">Preset 3</button>
+      <button class="btn btn-secondary" onclick="resetAll()">↺ Reset</button>
+    </div>
+  </div>
+
+  <!-- RESULTS -->
+  <div class="results-section" id="results">
+
+    <!-- STAT CARDS -->
+    <div class="stats-row" id="statsRow"></div>
+
+    <!-- MEMORY VISUALIZERS + TABLES -->
+    <div class="algo-panels" id="algoPanels"></div>
+
+    <!-- CHARTS -->
+    <div class="chart-row">
+      <div class="chart-card">
+        <div class="chart-title">Fragmentation Comparison (KB)</div>
+        <canvas id="fragChart"></canvas>
+      </div>
+      <div class="chart-card">
+        <div class="chart-title">Memory Utilization (%)</div>
+        <canvas id="utilChart"></canvas>
+      </div>
+    </div>
+
+    <!-- COMPARISON TABLE -->
+    <div class="comparison-section">
+      <div class="section-title">Algorithm Efficiency Comparison</div>
+      <div class="table-wrap">
+        <table id="compTable"></table>
+      </div>
+    </div>
+
+    <!-- LOG -->
+    <div class="log-section">
+      <div class="section-title">Address Translation & Allocation Log</div>
+      <div class="log-body" id="logBody"></div>
+      <div class="legend">
+        <div class="legend-item"><div class="legend-box" style="background:rgba(0,212,255,0.4)"></div> First Fit</div>
+        <div class="legend-item"><div class="legend-box" style="background:rgba(167,139,250,0.4)"></div> Best Fit</div>
+        <div class="legend-item"><div class="legend-box" style="background:rgba(52,211,153,0.4)"></div> Worst Fit</div>
+        <div class="legend-item"><div class="legend-box" style="background:rgba(239,68,68,0.3)"></div> Internal Frag</div>
+        <div class="legend-item"><div class="legend-box" style="background:rgba(245,158,11,0.3)"></div> Failure</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ─── PRESETS ───────────────────────────────────────────────────────────────
+const presets = [
+  { blocks: "100, 500, 200, 300, 600", procs: "212, 417, 112, 426" },
+  { blocks: "300, 150, 600, 100, 450, 250", procs: "200, 350, 100, 500, 80" },
+  { blocks: "500, 400, 300, 200, 100", procs: "450, 380, 260, 150, 90" }
+];
+
+function loadPreset(n) {
+  const p = presets[n-1];
+  document.getElementById('blocks').value = p.blocks;
+  document.getElementById('processes').value = p.procs;
+  runSimulation();
+}
+
+function resetAll() {
+  document.getElementById('blocks').value = "100, 500, 200, 300, 600";
+  document.getElementById('processes').value = "212, 417, 112, 426";
+  document.getElementById('results').classList.remove('visible');
+}
+
+// ─── ALGORITHMS ────────────────────────────────────────────────────────────
+function deepCopy(blocks) {
+  return blocks.map(b => ({ ...b }));
+}
+
+function initBlocks(sizes) {
+  return sizes.map((s, i) => ({
+    id: `B${i+1}`, origSize: s, size: s,
+    status: 'free', process: null, internalFrag: 0,
+    logicalBase: sizes.slice(0, i).reduce((a,b)=>a+b, 0)
+  }));
+}
+
+function allocate(blocks, proc, algoTag) {
+  const log = [];
+  const results = [];
+  const procsCopy = proc.map((s, i) => ({ name: `P${i+1}`, size: s, status: 'unallocated', block: null, frag: 0 }));
+
+  for (const p of procsCopy) {
+    let chosen = -1;
+
+    if (algoTag === 'FF') {
+      for (let i = 0; i < blocks.length; i++) {
+        if (blocks[i].status === 'free' && blocks[i].size >= p.size) { chosen = i; break; }
+      }
+    } else if (algoTag === 'BF') {
+      let best = Infinity;
+      for (let i = 0; i < blocks.length; i++) {
+        if (blocks[i].status === 'free' && blocks[i].size >= p.size && blocks[i].size < best) {
+          best = blocks[i].size; chosen = i;
+        }
+      }
+    } else if (algoTag === 'WF') {
+      let worst = -1;
+      for (let i = 0; i < blocks.length; i++) {
+        if (blocks[i].status === 'free' && blocks[i].size >= p.size && blocks[i].size > worst) {
+          worst = blocks[i].size; chosen = i;
+        }
+      }
+    }
+
+    if (chosen === -1) {
+      p.status = 'failed';
+      log.push({ algo: algoTag, proc: p.name, size: p.size, block: null, frag: 0, ok: false });
+    } else {
+      const b = blocks[chosen];
+      const frag = b.size - p.size;
+      p.status = 'allocated'; p.block = b.id; p.frag = frag;
+      b.status = 'allocated'; b.process = p.name; b.internalFrag = frag;
+      b.size = p.size;
+      // Insert residual fragment as new free block
+      if (frag > 0) {
+        const residual = {
+          id: `${b.id}r`, origSize: frag, size: frag,
+          status: 'free', process: null, internalFrag: 0,
+          logicalBase: b.logicalBase + p.size, isResidual: true
+        };
+        blocks.splice(chosen + 1, 0, residual);
+      }
+      log.push({ algo: algoTag, proc: p.name, size: p.size, block: b.id, frag, ok: true,
+                 physicalAddr: b.logicalBase, physicalEnd: b.logicalBase + p.size });
+    }
+    results.push({ ...p });
+  }
+
+  return { blocks, log, results };
+}
+
+function computeStats(blocks, results, totalMem) {
+  const allocated = results.filter(r => r.status === 'allocated');
+  const failed    = results.filter(r => r.status === 'failed');
+  const intFrag   = results.filter(r => r.status === 'allocated').reduce((a, r) => a + r.frag, 0);
+  const minFailedSize = failed.length ? Math.min(...failed.map(r => r.size)) : Infinity;
+  const extFrag   = blocks.filter(b => b.status === 'free' && b.size < minFailedSize).reduce((a, b) => a + b.size, 0);
+  const utilPct   = ((allocated.reduce((a,r)=>a+r.size,0) / totalMem) * 100).toFixed(1);
+  return { allocated: allocated.length, failed: failed.length, intFrag, extFrag, utilPct, totalMem };
+}
+
+// ─── RENDER ────────────────────────────────────────────────────────────────
+let charts = [];
+
+function runSimulation() {
+  const blockSizes = document.getElementById('blocks').value
+    .split(',').map(v => parseInt(v.trim())).filter(v => v > 0);
+  const procSizes  = document.getElementById('processes').value
+    .split(',').map(v => parseInt(v.trim())).filter(v => v > 0);
+
+  if (blockSizes.length === 0 || procSizes.length === 0) return;
+
+  const totalMem = blockSizes.reduce((a,b)=>a+b,0);
+
+  const ffResult = allocate(deepCopy(initBlocks(blockSizes)), procSizes, 'FF');
+  const bfResult = allocate(deepCopy(initBlocks(blockSizes)), procSizes, 'BF');
+  const wfResult = allocate(deepCopy(initBlocks(blockSizes)), procSizes, 'WF');
+
+  const ffStats = computeStats(ffResult.blocks, ffResult.results, totalMem);
+  const bfStats = computeStats(bfResult.blocks, bfResult.results, totalMem);
+  const wfStats = computeStats(wfResult.blocks, wfResult.results, totalMem);
+
+  renderStats([ffStats, bfStats, wfStats]);
+  renderPanels([ffResult, bfResult, wfResult], blockSizes, totalMem);
+  renderCharts([ffStats, bfStats, wfStats]);
+  renderComparison([ffStats, bfStats, wfStats], [ffResult, bfResult, wfResult]);
+  renderLog([ffResult.log, bfResult.log, wfResult.log]);
+
+  document.getElementById('results').classList.add('visible');
+}
+
+function renderStats(stats) {
+  const labels = ['First Fit', 'Best Fit', 'Worst Fit'];
+  const cls    = ['ff', 'bf', 'wf'];
+  document.getElementById('statsRow').innerHTML = stats.map((s, i) => `
+    <div class="stat-card ${cls[i]}">
+      <div class="stat-algo">${labels[i]}</div>
+      <div class="stat-metrics">
+        <div class="stat-item">
+          <div class="stat-val" style="color:var(--${cls[i]})">${s.allocated}/${s.allocated+s.failed}</div>
+          <div class="stat-key">Allocated</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-val" style="color:var(--${cls[i]})">${s.utilPct}%</div>
+          <div class="stat-key">Utilization</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-val" style="color:#f87171">${s.intFrag} KB</div>
+          <div class="stat-key">Int. Frag</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-val" style="color:var(--warn)">${s.extFrag} KB</div>
+          <div class="stat-key">Ext. Frag</div>
+        </div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderPanels(results, origSizes, totalMem) {
+  const labels = ['First Fit', 'Best Fit', 'Worst Fit'];
+  const cls    = ['ff', 'bf', 'wf'];
+  const tagCls = ['tag-alloc', 'tag-alloc-bf', 'tag-alloc-wf'];
+
+  document.getElementById('algoPanels').innerHTML = results.map((r, i) => {
+    // Memory bar segments
+    const segs = r.blocks.map(b => {
+      const pct = (b.size / totalMem * 100).toFixed(2);
+      const segCls = b.status === 'allocated' ? `allocated ${cls[i]}` : 'free';
+      return `<div class="mem-seg ${segCls}" style="width:${pct}%" title="${b.id}: ${b.size}KB ${b.status === 'allocated' ? '→ '+b.process : 'FREE'}">${pct > 5 ? b.size+'K' : ''}</div>`;
+    }).join('');
+
+    // Table rows
+    const rows = r.blocks.map(b => {
+      const statusTag = b.status === 'allocated'
+        ? `<span class="tag ${tagCls[i]}">${b.process}</span>`
+        : `<span class="tag tag-free">FREE</span>`;
+      const fragVal = b.status === 'allocated' && b.internalFrag > 0
+        ? `<span class="frag-badge frag-int-badge">${b.internalFrag} KB</span>`
+        : b.isResidual ? `<span class="frag-badge frag-ext-badge">residual</span>` : '—';
+      return `<tr>
+        <td>${b.id}</td>
+        <td>${b.origSize} KB</td>
+        <td>${b.size} KB</td>
+        <td>${statusTag}</td>
+        <td>${fragVal}</td>
+      </tr>`;
+    }).join('');
+
+    // Failed processes
+    const failed = r.results.filter(p => p.status === 'failed').map(p =>
+      `<span class="tag tag-fail">${p.name}(${p.size}KB)</span>`
+    ).join(' ');
+
+    return `
+      <div class="algo-panel ${cls[i]}">
+        <div class="algo-panel-title">
+          <div class="algo-dot"></div>
+          <span style="color:var(--${cls[i]})">${labels[i]}</span>
+        </div>
+        <div class="mem-bar-container">
+          <div class="mem-bar">${segs}</div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Block</th><th>Orig</th><th>Used</th><th>Status</th><th>Int.Frag</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        ${failed ? `<div style="margin-top:10px;font-size:11px;color:var(--text-muted);font-family:'JetBrains Mono',monospace">Not Allocated: ${failed}</div>` : ''}
+      </div>`;
+  }).join('');
+}
+
+function renderCharts([ff, bf, wf]) {
+  charts.forEach(c => c.destroy());
+  charts = [];
+
+  const labels = ['First Fit', 'Best Fit', 'Worst Fit'];
+
+  const fragCtx = document.getElementById('fragChart').getContext('2d');
+  charts.push(new Chart(fragCtx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Internal Frag (KB)', data: [ff.intFrag, bf.intFrag, wf.intFrag], backgroundColor: ['rgba(239,68,68,0.7)','rgba(239,68,68,0.7)','rgba(239,68,68,0.7)'], borderColor: '#ef4444', borderWidth: 1, borderRadius: 4 },
+        { label: 'External Frag (KB)', data: [ff.extFrag, bf.extFrag, wf.extFrag], backgroundColor: ['rgba(245,158,11,0.7)','rgba(245,158,11,0.7)','rgba(245,158,11,0.7)'], borderColor: '#f59e0b', borderWidth: 1, borderRadius: 4 },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: { legend: { labels: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 11 } } } },
+      scales: {
+        x: { ticks: { color: '#64748b', font: { family: 'JetBrains Mono', size: 11 } }, grid: { color: 'rgba(42,53,85,0.5)' } },
+        y: { ticks: { color: '#64748b', font: { family: 'JetBrains Mono', size: 11 } }, grid: { color: 'rgba(42,53,85,0.5)' } }
+      }
+    }
+  }));
+
+  const utilCtx = document.getElementById('utilChart').getContext('2d');
+  charts.push(new Chart(utilCtx, {
+    type: 'doughnut',
+    data: {
+      labels,
+      datasets: [{
+        data: [parseFloat(ff.utilPct), parseFloat(bf.utilPct), parseFloat(wf.utilPct)],
+        backgroundColor: ['rgba(0,212,255,0.7)', 'rgba(167,139,250,0.7)', 'rgba(52,211,153,0.7)'],
+        borderColor: ['#00d4ff','#a78bfa','#34d399'],
+        borderWidth: 2,
+        hoverOffset: 8
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: {
+        legend: { labels: { color: '#94a3b8', font: { family: 'JetBrains Mono', size: 11 } } },
+        tooltip: { callbacks: { label: ctx => ` ${ctx.label}: ${ctx.raw}%` } }
+      }
+    }
+  }));
+}
+
+function renderComparison(stats, results) {
+  const labels = ['First Fit', 'Best Fit', 'Worst Fit'];
+  const cls = ['ff','bf','wf'];
+
+  const criteria = [
+    { name: 'Processes Served',       vals: stats.map(s => s.allocated),                 unit: '',    bestFn: Math.max, fmtFn: v => v },
+    { name: 'Memory Utilization',     vals: stats.map(s => parseFloat(s.utilPct)),        unit: '%',   bestFn: Math.max, fmtFn: v => v+'%' },
+    { name: 'Internal Fragmentation', vals: stats.map(s => s.intFrag),                    unit: ' KB', bestFn: Math.min, fmtFn: v => v+' KB' },
+    { name: 'External Fragmentation', vals: stats.map(s => s.extFrag),                    unit: ' KB', bestFn: Math.min, fmtFn: v => v+' KB' },
+    { name: 'Total Memory (KB)',       vals: stats.map(s => s.totalMem),                  unit: ' KB', bestFn: null,     fmtFn: v => v+' KB' },
+    { name: 'Search Complexity',       vals: ['O(n)', 'O(n)', 'O(n)'],                    unit: '',    bestFn: null,     fmtFn: v => v },
+    { name: 'Speed',                   vals: ['Fast ⚡', 'Slow 🐢', 'Slow 🐢'],           unit: '',    bestFn: null,     fmtFn: v => v },
+    { name: 'Best Use Case',           vals: ['Real-time OS', 'Batch systems', 'Large-block workloads'], unit: '', bestFn: null, fmtFn: v => v },
+  ];
+
+  const headers = `<tr><th>Metric</th>${labels.map((l,i) => `<th style="color:var(--${cls[i]})">${l}</th>`).join('')}<th>Winner</th></tr>`;
+
+  const rows = criteria.map(c => {
+    const bestVal = c.bestFn ? c.bestFn(...c.vals.filter(v => typeof v === 'number')) : null;
+    const winnerIdx = bestVal !== null ? c.vals.findIndex(v => v === bestVal) : -1;
+    const cells = c.vals.map((v, i) => {
+      const isWinner = i === winnerIdx;
+      return `<td style="${isWinner ? 'color:var(--'+cls[i]+');font-weight:600' : ''}">${c.fmtFn(v)}</td>`;
+    }).join('');
+    const winner = winnerIdx >= 0 ? `<td><span class="winner"><span class="trophy">🏆</span>${labels[winnerIdx]}</span></td>` : '<td style="color:var(--text-muted)">—</td>';
+    return `<tr><td style="color:var(--text-dim)">${c.name}</td>${cells}${winner}</tr>`;
+  }).join('');
+
+  document.getElementById('compTable').innerHTML = `<thead>${headers}</thead><tbody>${rows}</tbody>`;
+}
+
+function renderLog(logs) {
+  const algoLabels = ['FF','BF','WF'];
+  const algoCls = ['ff','bf','wf'];
+  const allEntries = [];
+
+  logs.forEach((log, ai) => {
+    log.forEach((entry, li) => {
+      allEntries.push({ ...entry, ai, li });
+    });
+  });
+
+  // Sort by process index then algo
+  allEntries.sort((a, b) => a.li - b.li || a.ai - b.ai);
+
+  const lines = allEntries.map(e => {
+    const ts = String(e.li * 3 + e.ai * 1).padStart(3, '0');
+    const cls = algoCls[e.ai];
+    if (e.ok) {
+      return `<div class="log-line">
+        <span class="log-time">[${ts}ms]</span>
+        <span class="log-algo-${cls}">${algoLabels[e.ai]}</span>
+        <span class="log-msg log-ok">✓ <span class="hl">${e.proc}</span>(${e.size}KB) → <span class="hl">${e.block}</span> | Logical:0x${e.physicalAddr.toString(16).toUpperCase().padStart(4,'0')} Physical:0x${e.physicalEnd.toString(16).toUpperCase().padStart(4,'0')} | IntFrag: <span style="color:#f87171">${e.frag}KB</span></span>
+      </div>`;
+    } else {
+      return `<div class="log-line">
+        <span class="log-time">[${ts}ms]</span>
+        <span class="log-algo-${cls}">${algoLabels[e.ai]}</span>
+        <span class="log-msg log-fail">✗ <span class="hl">${e.proc}</span>(${e.size}KB) → No suitable block found — External fragmentation</span>
+      </div>`;
+    }
+  }).join('');
+
+  document.getElementById('logBody').innerHTML = lines;
+}
+
+// Auto-run on load
+window.onload = () => runSimulation();
+</script>
+</body>
+</html>
